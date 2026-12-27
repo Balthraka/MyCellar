@@ -3,7 +3,7 @@
 storage layer for the API, and adding login + account. Usage: build-web.py <original index.html> <out>"""
 import sys, re, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import lookup_patch, pin_patch, saves_patch, audit_patch, lookup_skip_patch
+import lookup_patch, pin_patch, saves_patch, audit_patch, lookup_skip_patch, icons_patch
 src = open(sys.argv[1], encoding='utf-8').read()
 
 def cut(s, start, end, new):
@@ -396,6 +396,7 @@ src = saves_patch.apply(src)
 # 11. audit fixes (delete confirmation, load failure screen, 409 keeps the form, local dates, export, text colours, ...)
 src = audit_patch.apply(src)
 src = lookup_skip_patch.apply(src)   # 12. no AI call when there is nothing to fill
+src = icons_patch.apply(src)   # 13. home-screen icon head lines (files are in web/icons/)
 
 open(sys.argv[2], 'w', encoding='utf-8').write(src)
 for bad in ('supabase', 'Supabase', 'SUPABASE', 'STORAGE_MODE', 'localStore', 'locStore', 'scaleStore'):

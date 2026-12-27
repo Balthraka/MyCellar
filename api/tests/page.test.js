@@ -51,3 +51,29 @@ test('every outside script is pinned to an exact version with an integrity hash'
   const doc = readFileSync(new URL('../docs/PRIVACY-HOSTS.md', import.meta.url), 'utf8');
   for (const h of hosts) assert.ok(doc.includes(h), `docs/PRIVACY-HOSTS.md does not mention ${h}`);
 });
+
+// Home-screen icon (page-only): three lines in the <head>, files next to the page, manifest paths relative and it opens as a normal browser tab.
+test('home-screen icon: the three head lines exist and the manifest is relative and opens in a browser tab', () => {
+  const page = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const head = page.slice(page.indexOf('<head>'), page.indexOf('</head>'));
+  assert.match(head, /<meta name="theme-color" content="#[0-9A-Fa-f]{6}">/);
+  assert.match(head, /<link rel="apple-touch-icon" href="icons\/icon-180\.png">/);
+  assert.match(head, /<link rel="manifest" href="icons\/manifest\.webmanifest">/);
+  const m = JSON.parse(readFileSync(new URL('../web/icons/manifest.webmanifest', import.meta.url), 'utf8'));
+  assert.equal(m.start_url, '../');
+  assert.equal(m.scope, '../');
+  assert.equal(m.display, 'browser');
+  assert.equal(m.name, 'MyCellar');
+  for (const i of m.icons) {
+    assert.ok(!/^(\/|[a-z]+:)/i.test(i.src), 'icon path must be relative: ' + i.src);
+    assert.match(i.purpose, /maskable/);
+    const png = readFileSync(new URL('../web/icons/' + i.src, import.meta.url));
+    assert.equal(png.readUInt32BE(16), parseInt(i.sizes, 10));   // width in the PNG header
+    assert.equal(png.readUInt32BE(20), parseInt(i.sizes, 10));
+  }
+  for (const n of [180, 192, 512]) {
+    const png = readFileSync(new URL(`../web/icons/icon-${n}.png`, import.meta.url));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [n, n]);
+    assert.ok(!/tEXt|iTXt|zTXt|eXIf/.test(png.toString('latin1')), 'no text or EXIF metadata in the PNG');
+  }
+});
