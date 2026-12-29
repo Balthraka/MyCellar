@@ -20,7 +20,7 @@ before(async () => {
       const items = Array.from({ length: Math.min(50, n - from) }, (_, i) => {
         const id = `${u.email.slice(0, 3)}${from + i}`;
         return { drink: makeDrink(id, { stock: [
-          { id: id + 'a', location: 'wine-rack', sublocation: 'Row ' + (i % 5), position: (i % 12) + 1, quantity: 1, dateAdded: '2024-01-01', status: 'in_stock', dateFinished: null },
+          { id: id + 'a', location: 'wine-rack', sublocation: 'Row ' + Math.floor((from + i) / 12), position: ((from + i) % 12) + 1, quantity: 1, dateAdded: '2024-01-01', status: 'in_stock', dateFinished: null },
           { id: id + 'b', location: 'wine-fridge', sublocation: 'Top Shelf', position: null, quantity: 2, dateAdded: '2024-01-01', status: 'finished', dateFinished: '2024-02-02' }] }) };
       });
       const r = await call(ctx.env, 'POST', '/drinks/bulk', { token: u.token, body: { items } });
@@ -72,7 +72,10 @@ test('every statement the Worker runs uses an index (no table scans)', async () 
   // Statements that legitimately read or change every row of one user (loading the cellar,
   // the bulk operations, deleting the account). Anything else touching drinks/stock with
   // only `user_id=?` as its key is a range scan of the whole user and fails the test.
+  // The one-bottle-per-position check reads the user's bottle rows once, only for saves with numbered positions (measured below); an index
+  // for it would cost an extra row written on every bottle change.
   const wholeUser = [
+    /^INSERT INTO _guard\(ok\) SELECT 0 WHERE EXISTS \(\s+SELECT 1 FROM stock WHERE user_id = \?1 AND status = 'in_stock' AND position IS NOT NULL/,
     /^SELECT id, version, price_cents, data FROM drinks WHERE user_id = \?1 ORDER BY id/,
     /^SELECT drink_id, id, location[\s\S]*FROM stock WHERE user_id = \?1 ORDER BY/,
     /^DELETE FROM (stock|drinks) WHERE user_id = \?1$/,
@@ -121,7 +124,7 @@ test('single-drink writes touch a handful of rows regardless of cellar size', as
 test('bulk save of 50 drinks reads about 10 rows per drink', async () => {
   const cur = (await call(ctx.env, 'GET', '/cellar', { token: big.token })).body.drinks.slice(0, 50);
   const m = await measure('POST /drinks/bulk (50 drinks, 100 stock rows)', 'POST', '/drinks/bulk', { token: big.token, body: { items: cur.map(d => ({ drink: { ...d, review: 'edited' }, version: d.version })) } });
-  assert.ok(m.rowsRead < 800, `read ${m.rowsRead}`);
+  assert.ok(m.rowsRead < 1900, `read ${m.rowsRead}`);
   assert.equal(m.res.body.versions.length, 50);
 });
 
@@ -145,4 +148,11 @@ test('sign-in and deleting an account', async () => {
   assert.ok(L.rowsRead < 40, `read ${L.rowsRead}`);
   const D = await measure('DELETE /me (100 drinks, 200 stock rows)', 'DELETE', '/me', { token: others[1].token });
   assert.ok(D.rowsRead < 1500, `read ${D.rowsRead}`);
+});
+
+test('the one-bottle-per-position check costs one read of the user\'s own bottle rows, and no writes', async () => {
+  const d = makeDrink('slot1', { stock: [{ id: 'p', location: 'wine-rack', sublocation: 'Row 99', position: 1, quantity: 1, dateAdded: '2024-01-01', status: 'in_stock', dateFinished: null }] });
+  const r = await measure('PUT /drinks/:id with a numbered position (500-drink cellar)', 'PUT', '/drinks/slot1', { token: big.token, body: { drink: d, version: null } });
+  assert.equal(r.res.status, 200);
+  assert.ok(r.rowsRead < 1700, `read ${r.rowsRead}`); assert.ok(r.rowsWritten < 6, `wrote ${r.rowsWritten}`);
 });

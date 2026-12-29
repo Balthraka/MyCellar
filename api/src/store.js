@@ -18,7 +18,8 @@ export async function runBatch(db, statements) {
 // ── Drinks: one write path for single saves, bulk saves, demo loads ─────────────────
 // items come from validate.normaliseItems: { id, v (null = new), price_cents, data, stock[] }.
 // Four statements, however many drinks: 1 guard, 2 drink upsert, 3 bottle upsert, 4 drop trailing bottles.
-export function drinkWriteStatements(db, userId, items, t = nowMs(), oldCounts = new Map()) {
+// firstVersion: the version new drinks start at. Replacing a whole cellar passes a higher one (see replacedVersion).
+export function drinkWriteStatements(db, userId, items, t = nowMs(), oldCounts = new Map(), firstVersion = 1) {
   const payload = JSON.stringify(items.map(i => ({
     id: i.id, v: i.v, price: i.price_cents, data: i.data,
     // bottle rows that exist now but not in the new list (their ords are the trailing ones)
@@ -38,10 +39,10 @@ export function drinkWriteStatements(db, userId, items, t = nowMs(), oldCounts =
     // One upsert driven by the request's own rows: new drinks insert, existing ones (whose
     // versions the guard just verified) update. No scan of the user's drinks.
     db.prepare(`INSERT INTO drinks (user_id, id, version, price_cents, data, created_at, updated_at)
-        SELECT ?2, json_extract(value,'$.id'), 1, json_extract(value,'$.price'), json_extract(value,'$.data'), ?3, ?3
+        SELECT ?2, json_extract(value,'$.id'), ?4, json_extract(value,'$.price'), json_extract(value,'$.data'), ?3, ?3
         FROM json_each(?1) WHERE true
         ON CONFLICT (user_id, id) DO UPDATE SET version = drinks.version + 1, price_cents = excluded.price_cents,
-          data = excluded.data, updated_at = excluded.updated_at`).bind(payload, userId, t),
+          data = excluded.data, updated_at = excluded.updated_at`).bind(payload, userId, t, firstVersion),
     // Bottle rows: only rows that are new or different are written (an unchanged row costs no
     // write), then rows past the end of the new list are removed.
     db.prepare(`INSERT INTO stock (user_id, drink_id, ord, id, location, sublocation, position, quantity, date_added, status, date_finished)
@@ -59,7 +60,61 @@ export function drinkWriteStatements(db, userId, items, t = nowMs(), oldCounts =
            OR stock.status IS NOT excluded.status OR stock.date_finished IS NOT excluded.date_finished`).bind(payload, userId),
     db.prepare(`DELETE FROM stock WHERE (user_id, drink_id, ord) IN (
         SELECT ?2, json_extract(j.value,'$.id'), d.value FROM json_each(?1) j, json_each(j.value,'$.drop') d)`).bind(payload, userId),
+    ...(items.some(i => i.stock.some(holdsPosition)) ? [onePerPosition(db, userId, items)] : []),
   ];
+}
+
+// Replacing a cellar deletes the drinks and adds new ones that can have the same ids. If they started at version 1 again, a device still showing
+// the old cellar could save over them. Seconds since 2026 is always higher than any version reached by ordinary edits, and grows with each replace.
+export const replacedVersion = t => Math.max(1, Math.floor(t / 1000) - 1_767_225_600);
+
+// A numbered position holds one bottle. Checked AFTER the writes, inside the same batch, so it sees the final state (bottles moved out of a
+// position in this save do not count) and two devices saving at once cannot both succeed. It looks only at the positions named in this save.
+// It reads the user's bottle rows once; saves without numbered positions skip it.
+const holdsPosition = s => s.status === 'in_stock' && s.position != null;
+function onePerPosition(db, userId, items) {
+  const places = JSON.stringify(items.flatMap(i => i.stock.filter(holdsPosition).map(s => [s.location, s.sublocation, s.position])));
+  return db.prepare(`INSERT INTO ${GUARD_TABLE}(ok) SELECT 0 WHERE EXISTS (
+      SELECT 1 FROM stock WHERE user_id = ?1 AND status = 'in_stock' AND position IS NOT NULL
+        AND (location, sublocation, position) IN (SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]') FROM json_each(?2))
+      GROUP BY location, sublocation, position HAVING SUM(quantity) > 1)`).bind(userId, places);
+}
+
+// Saves drinks. A refused batch is either a stale version (409 conflict) or a position that would hold two bottles (409 position_taken).
+export async function saveItems(db, userId, items) {
+  const counts = await stockCounts(db, userId, items);
+  try { await db.batch(drinkWriteStatements(db, userId, items, nowMs(), counts)); }
+  catch (e) {
+    if (!isStaleError(e)) throw e;
+    const stale = await db.prepare(`SELECT 1 AS x FROM json_each(?1) j LEFT JOIN drinks d ON d.user_id = ?2 AND d.id = json_extract(j.value,'$.id')
+        WHERE json_extract(j.value,'$.v') IS NOT d.version LIMIT 1`).bind(JSON.stringify(items.map(i => ({ id: i.id, v: i.v ?? null }))), userId).first();
+    throw conflict(stale ? 'conflict' : 'position_taken');
+  }
+}
+
+// ── Import: a whole file in ONE batch, so it is saved completely or not at all ───────
+// `have` is the list of [id, version] the person's page was showing. If any drink was added, changed or deleted since, or the settings changed,
+// nothing is saved (409 conflict) and the page makes a new summary. replace: the old cellar goes first, in the same batch.
+export async function importCellar(db, userId, { replace, have, settingsVersion, items, patch }, t = nowMs()) {
+  const counts = replace ? new Map() : await stockCounts(db, userId, items);
+  const stmts = [
+    db.prepare(`INSERT INTO ${GUARD_TABLE}(ok) SELECT 0 WHERE (SELECT count(*) FROM drinks WHERE user_id = ?1) <> json_array_length(?2)
+        OR EXISTS (SELECT 1 FROM json_each(?2) j LEFT JOIN drinks d ON d.user_id = ?1 AND d.id = json_extract(j.value,'$[0]')
+                   WHERE d.version IS NOT json_extract(j.value,'$[1]'))`).bind(userId, JSON.stringify(have)),
+    ...(replace ? opStatements.deleteDrinks(db, userId) : []),
+    ...settingsWriteStatements(db, userId, patch, settingsVersion, t),
+  ];
+  // 200 drinks per set of statements keeps every bound value well below D1's 2 MB
+  const first = replacedVersion(t);
+  for (let i = 0; i < items.length; i += 200) stmts.push(...drinkWriteStatements(db, userId, items.slice(i, i + 200), t, counts, first));
+  try { await db.batch(stmts); }
+  catch (e) {
+    if (!isStaleError(e)) throw e;
+    const now = await db.batch([db.prepare('SELECT id, version FROM drinks WHERE user_id = ?1').bind(userId), db.prepare('SELECT version FROM settings WHERE user_id = ?1').bind(userId)]);
+    const mine = new Map(now[0].results.map(r => [r.id, r.version]));
+    const same = mine.size === have.length && have.every(([id, v]) => mine.get(id) === v) && (now[1].results[0]?.version ?? 0) === settingsVersion;
+    throw conflict(same ? 'position_taken' : 'conflict');
+  }
 }
 
 // How many bottle rows each existing drink has now, so the write knows which trailing rows to drop.
@@ -145,7 +200,7 @@ const bumpAffected = (db, userId, t) => db.prepare(
 export const opStatements = {
   unassign: (db, userId, t) => [
     bumpAffected(db, userId, t),
-    db.prepare(`UPDATE stock SET location = 'unassigned', sublocation = '', position = NULL
+    db.prepare(`UPDATE stock SET location = 'unassigned', sublocation = 'No shelf yet', position = NULL
                 WHERE user_id = ?1 AND status = 'in_stock'`).bind(userId),
   ],
   clearstock: (db, userId, t) => [

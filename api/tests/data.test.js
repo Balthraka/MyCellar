@@ -141,7 +141,7 @@ test('Cellar Management operations', async () => {
   assert.equal((await op('unassign')).status, 200);
   let cur = await cellar(O);
   const inStock = cur.drinks.flatMap(d => d.stock).filter(s => s.status === 'in_stock');
-  assert.ok(inStock.every(s => s.location === 'unassigned' && s.sublocation === '' && s.position === null));
+  assert.ok(inStock.every(s => s.location === 'unassigned' && s.sublocation === 'No shelf yet' && s.position === null));
   assert.equal(cur.drinks.flatMap(d => d.stock).find(s => s.status === 'finished').location, 'wine-rack'); // finished untouched
   assert.deepEqual(cur.drinks.map(d => d.version), [2, 2, 1]); // only affected drinks were bumped
 
@@ -162,7 +162,7 @@ test('Cellar Management operations', async () => {
   assert.equal((await op('replace-all', { drinks: demo, locations: LOCS })).status, 200);
   cur = await cellar(O);
   assert.equal(cur.drinks.length, 30); assert.equal(cur.drinks.flatMap(d => d.stock).length, 30);
-  assert.ok(cur.drinks.every(d => d.version === 1));
+  assert.ok(cur.drinks.every(d => d.version === cur.drinks[0].version && d.version > 1000));
   // replace-all is atomic: a bad drink in the list leaves the cellar untouched
   const broken = [...demo.slice(0, 5), makeDrink('zz', { type: 'cider' })];
   assert.equal((await op('replace-all', { drinks: broken, locations: LOCS })).status, 400);
@@ -175,8 +175,9 @@ test('bottle rows always equal the saved list after random edits (single and bul
   const R = await inviteAndLogin(ctx, 'rand@example.test');
   let seed = 12345; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   let nextId = 0;
-  const entry = () => ({ id: 'e' + (nextId++), location: ['wine-rack', 'wine-fridge', 'bar-cart'][rnd(3)], sublocation: ['Row 1', 'Top Shelf', ''][rnd(3)],
-    position: rnd(2) ? null : 1 + rnd(12), quantity: 1 + rnd(4), dateAdded: rnd(2) ? '2024-01-01' : null, status: rnd(3) ? 'in_stock' : 'finished', dateFinished: rnd(2) ? null : '2024-02-02' });
+  // a numbered position is used once and holds one bottle (the Worker refuses anything else, see positions.test.js)
+  const entry = () => { const position = rnd(2) ? null : ++nextId; return { id: 'e' + (nextId++), location: ['wine-rack', 'wine-fridge', 'bar-cart'][rnd(3)], sublocation: ['Row 1', 'Top Shelf', ''][rnd(3)],
+    position, quantity: position ? 1 : 1 + rnd(4), dateAdded: rnd(2) ? '2024-01-01' : null, status: rnd(3) ? 'in_stock' : 'finished', dateFinished: rnd(2) ? null : '2024-02-02' }; };
   const model = new Map(); // id -> { drink, version }
   for (const id of ['r1', 'r2', 'r3']) {
     const d = makeDrink(id, { stock: Array.from({ length: rnd(5) }, entry) });
@@ -188,7 +189,7 @@ test('bottle rows always equal the saved list after random edits (single and bul
     switch (rnd(6)) {
       case 0: s.push(entry()); break;                              // add at end
       case 1: if (s.length) s.splice(rnd(s.length), 1); break;     // remove anywhere (later rows shift)
-      case 2: if (s.length) s[rnd(s.length)].quantity += 1; break; // edit one
+      case 2: if (s.length) { const e = s[rnd(s.length)]; if (e.position) e.dateAdded = '2025-0' + (1 + rnd(9)) + '-01'; else e.quantity += 1; } break; // edit one
       case 3: s.reverse(); break;                                  // reorder
       case 4: s.length = 0; break;                                 // clear
       default: break;                                              // unchanged
@@ -219,10 +220,29 @@ test('bottle rows always equal the saved list after random edits (single and bul
 
 test('an unchanged bottle list costs no bottle writes; one changed bottle writes one bottle row', async () => {
   const W = await inviteAndLogin(ctx, 'wr@example.test');
-  const d = makeDrink('wr1', { stock: Array.from({ length: 5 }, (_, i) => ({ id: 'w' + i, location: 'wine-rack', sublocation: 'Row 1', position: i + 1, quantity: 2, dateAdded: null, status: 'in_stock', dateFinished: null })) });
+  const d = makeDrink('wr1', { stock: Array.from({ length: 5 }, (_, i) => ({ id: 'w' + i, location: 'wine-rack', sublocation: 'Row 1', position: i + 1, quantity: 1, dateAdded: null, status: 'in_stock', dateFinished: null })) });
   await put(ctx, W.token, d);
   const written = async fn => { const l = ctx.inst.log; l.rowsWritten = 0; const r = await fn(); assert.equal(r.status, 200); return l.rowsWritten; };
   assert.equal(await written(() => put(ctx, W.token, { ...d, name: 'only the name' }, 1)), 1);
-  const changed = { ...d, name: 'only the name', stock: d.stock.map((s, i) => i === 3 ? { ...s, quantity: 1 } : s) };
+  const changed = { ...d, name: 'only the name', stock: d.stock.map((s, i) => i === 3 ? { ...s, dateAdded: '2026-01-01' } : s) };
   assert.equal(await written(() => put(ctx, W.token, changed, 2)), 2);
+});
+
+test('replacing the cellar: a device still showing the old one cannot save over a new drink with the same id', async () => {
+  const W = await inviteAndLogin(ctx, 'replace@example.test');
+  const go = (method, path, body) => call(ctx.env, method, path, { token: W.token, body });
+  const drink = (name) => makeDrink('same', { name });
+  assert.equal((await go('PUT', '/drinks/same', { drink: drink('Old'), version: null })).status, 200);
+  assert.equal((await go('POST', '/ops/replace-all', { drinks: [drink('New')], locations: LOCS })).status, 200);
+  const stale = await go('PUT', '/drinks/same', { drink: drink('Old, edited'), version: 1 });
+  assert.deepEqual([stale.status, stale.body.error], [409, 'conflict']);
+  const now = (await go('GET', '/cellar')).body.drinks[0];
+  assert.equal(now.name, 'New');
+  // the up-to-date device carries on as usual
+  const ok = await go('PUT', '/drinks/same', { drink: drink('New, edited'), version: now.version });
+  assert.deepEqual([ok.status, ok.body.version], [200, now.version + 1]);
+  // wiping first and then loading again is no way around it
+  await go('POST', '/ops/delete-drinks', {});
+  await go('POST', '/ops/replace-all', { drinks: [drink('Third')], locations: LOCS });
+  assert.equal((await go('PUT', '/drinks/same', { drink: drink('x'), version: 1 })).status, 409);
 });

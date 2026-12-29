@@ -5,6 +5,7 @@
 //   copy(JSON.stringify({drinks: JSON.parse(localStorage.getItem('cellar-drinks-v4')),
 //     locations: JSON.parse(localStorage.getItem('cellar-locations-v2')), scale: JSON.parse(localStorage.getItem('cellar-scale-v1'))}))
 // save the clipboard to a file OUTSIDE any repo, then:
+// or use the file from Settings > Download my data (same shape), then:
 //   node scripts/import-local.mjs --in export.json --email you@example.com --out import/seed.sql
 // The user must already be invited. Re-running replaces that user's cellar with the export (rerunnable).
 // Prices (dollars in the old page) become integer cents; ids are kept.
@@ -18,8 +19,19 @@ export function buildSql(exp, email) {
   const drinks = (Array.isArray(exp.drinks) ? exp.drinks : []).map(({ price, ...d }) => ({
     ...d, price_cents: price === null || price === undefined || price === '' ? null : Math.round(Number(price) * 100),
   }));
-  const items = drinks.length ? normaliseItems(drinks.map(drink => ({ drink }))) : [];
-  const locations = exp.locations ? normaliseLocations(exp.locations).filter(l => !l.system) : null;
+  // The Worker's own checks, 50 drinks at a time (its limit per request), and duplicate ids across the whole file.
+  const items = [];
+  for (let i = 0; i < drinks.length; i += 50) items.push(...normaliseItems(drinks.slice(i, i + 50).map(drink => ({ drink }))));
+  if (new Set(items.map(i => i.id)).size !== items.length) throw new Error('the file has two drinks with the same id');
+  // A numbered position holds one bottle (the Worker refuses more, but this file goes around the Worker). The first bottle keeps its position;
+  // any other keeps its shelf and loses the number, so the app shows "No position yet" for it.
+  const held = new Set(); let unplaced = 0;
+  for (const s of items.flatMap(i => i.stock)) if (s.status === 'in_stock' && s.position != null) {
+    const k = JSON.stringify([s.location, s.sublocation, s.position]);
+    if (held.has(k) || s.quantity > 1) { s.position = null; unplaced += s.quantity; } else held.add(k);
+  }
+  // An empty list comes from backups made before 29 Dec 2026 by people who never changed their locations: keep the standard ones.
+  const locations = exp.locations?.length ? normaliseLocations(exp.locations).filter(l => !l.system) : null;
   const scale = exp.scale ? normaliseScale(exp.scale) : null;
   const now = Date.now();
   const u = `(SELECT id FROM users WHERE email = ${q(email.toLowerCase())})`;
@@ -33,7 +45,7 @@ export function buildSql(exp, email) {
     out.push(`INSERT INTO settings (user_id, locations, scale, version, updated_at) VALUES (${u}, ${q(locations && JSON.stringify(locations))}, ${q(scale && JSON.stringify(scale))}, 1, ${now})`
       + ` ON CONFLICT(user_id) DO UPDATE SET locations = excluded.locations, scale = excluded.scale, version = settings.version + 1, updated_at = excluded.updated_at;`);
   }
-  return { sql: out.join('\n') + '\n', drinkCount: items.length, stockCount: items.reduce((n, i) => n + i.stock.length, 0) };
+  return { sql: out.join('\n') + '\n', drinkCount: items.length, stockCount: items.reduce((n, i) => n + i.stock.length, 0), unplaced };
 }
 
 if (process.argv[1] && process.argv[1].endsWith('import-local.mjs')) {
@@ -44,6 +56,7 @@ if (process.argv[1] && process.argv[1].endsWith('import-local.mjs')) {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, r.sql);
   console.error(`wrote ${out}: ${r.drinkCount} drinks, ${r.stockCount} stock rows. Expect those counts in D1 after running it.`);
+  if (r.unplaced) console.error(`${r.unplaced} bottles were in a position that already held one: they keep their shelf, without a position.`);
   // Writes = about one row per drink and stock entry plus index entries: tell the owner before a remote run.
   console.error(`approx rows written: ${r.drinkCount * 1 + r.stockCount * 2}`);
 }

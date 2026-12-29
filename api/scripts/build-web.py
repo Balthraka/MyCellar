@@ -3,7 +3,7 @@
 storage layer for the API, and adding login + account. Usage: build-web.py <original index.html> <out>"""
 import sys, re, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import lookup_patch, pin_patch, saves_patch, audit_patch, lookup_skip_patch, icons_patch
+import lookup_patch, pin_patch, saves_patch, audit_patch, lookup_skip_patch, icons_patch, danger_patch, states_patch, audit2_patch, audit3_patch, import_patch
 src = open(sys.argv[1], encoding='utf-8').read()
 
 def cut(s, start, end, new):
@@ -397,6 +397,11 @@ src = saves_patch.apply(src)
 src = audit_patch.apply(src)
 src = lookup_skip_patch.apply(src)   # 12. no AI call when there is nothing to fill
 src = icons_patch.apply(src)   # 13. home-screen icon head lines (files are in web/icons/)
+src = danger_patch.apply(src)   # 14. Settings bulk actions: Unassigned shelf, dates, clearer texts
+src = states_patch.apply(src)   # 15. All drinks tab, finished bottles, safe Delete/Remove, Back
+src = audit2_patch.apply(src)   # 16. fixes from the code and UX audits of 29 Dec 2026
+src = audit3_patch.apply(src)   # 17. second round of audits: positions, messages, Locations, drinks you already have
+src = import_patch.apply(src)   # 18. import from a file
 
 open(sys.argv[2], 'w', encoding='utf-8').write(src)
 for bad in ('supabase', 'Supabase', 'SUPABASE', 'STORAGE_MODE', 'localStore', 'locStore', 'scaleStore'):

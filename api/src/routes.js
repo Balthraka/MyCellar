@@ -2,10 +2,10 @@ import { login, logout } from '../core/index.js';
 import { lookup } from './lookup.js';
 import { bad, conflict, json, readJson, nowMs } from './util.js';
 import {
-  normaliseItems, normaliseLocations, normaliseScale, normaliseName, isId,
+  normaliseItems, normaliseLocations, normaliseScale, normaliseName, isId, importedDrink, MAX_DRINKS_PER_IMPORT, MAX_IMPORT_CHARS,
 } from './validate.js';
 import {
-  runBatch, drinkWriteStatements, stockCounts, nextVersions, deleteDrinkStatements, loadCellarStatements, assembleCellar,
+  runBatch, saveItems, importCellar, drinkWriteStatements, replacedVersion, nextVersions, deleteDrinkStatements, loadCellarStatements, assembleCellar,
   settingsWriteStatements, settingsForceLocations, opStatements, deleteAccountStatements,
 } from './store.js';
 
@@ -46,8 +46,7 @@ async function putDrink({ req, env, session, params }) {
   const body = await readJson(req, 90_000);
   if (!body.drink || body.drink.id !== params.id) throw bad('invalid', 'drink.id must match the URL');
   const items = normaliseItems([{ drink: body.drink, version: body.version }]);
-  const counts = await stockCounts(env.DB, session.userId, items);
-  await runBatch(env.DB, drinkWriteStatements(env.DB, session.userId, items, nowMs(), counts));
+  await saveItems(env.DB, session.userId, items);
   return json({ version: nextVersions(items)[0].version });
 }
 
@@ -63,8 +62,7 @@ async function deleteDrink({ env, session, params, url }) {
 async function bulkDrinks({ req, env, session }) {
   const body = await readJson(req, 100_000);
   const items = normaliseItems(body.items);
-  const counts = await stockCounts(env.DB, session.userId, items);
-  await runBatch(env.DB, drinkWriteStatements(env.DB, session.userId, items, nowMs(), counts));
+  await saveItems(env.DB, session.userId, items);
   return json({ versions: nextVersions(items) });
 }
 
@@ -117,9 +115,27 @@ const opReplaceAll = opRoute(({ env, userId, body, t }) => {
   return [
     ...opStatements.deleteDrinks(env.DB, userId),
     settingsForceLocations(env.DB, userId, locs, t),
-    ...drinkWriteStatements(env.DB, userId, items, t),
+    ...drinkWriteStatements(env.DB, userId, items, t, undefined, replacedVersion(t)),
   ];
 });
+
+// Import from a file. The page has already worked out the result (which drinks are new, which existing ones get bottles, which locations are
+// added); the Worker checks every field again and saves it all at once, or nothing.
+async function importFile({ req, env, session }) {
+  const body = await readJson(req, MAX_IMPORT_CHARS);
+  if (typeof body.replace !== 'boolean') throw bad('invalid', 'replace');
+  if (!Array.isArray(body.items)) throw bad('invalid', 'items');
+  const items = normaliseItems(body.items.map((it, i) => ({ drink: importedDrink(it?.drink, `items[${i}].drink`), version: it.version })), { min: 0, max: MAX_DRINKS_PER_IMPORT })
+    .map(i => (body.replace ? { ...i, v: null } : i));
+  const have = body.have;
+  if (!Array.isArray(have) || have.length > 20_000 || !have.every(h => Array.isArray(h) && isId(h[0]) && Number.isInteger(h[1]))) throw bad('invalid', 'have');
+  const settingsVersion = body.settingsVersion;
+  if (!Number.isInteger(settingsVersion) || settingsVersion < 0) throw bad('invalid', 'settingsVersion');
+  const patch = { locations: normaliseLocations(body.locations) };
+  if (body.scale != null) { if (!body.replace) throw bad('invalid', 'scale'); patch.scale = normaliseScale(body.scale); }
+  await importCellar(env.DB, session.userId, { replace: body.replace, have, settingsVersion, items, patch });
+  return json({ ok: true });
+}
 
 // ── The route table ─────────────────────────────────────────────────────────────────
 // A route's `guard` is a name: `public` (no token) is allowed only for /auth/* (a test enforces it); every other route
@@ -141,6 +157,7 @@ export const routes = [
 
   { method: 'POST', path: '/lookup', guard: 'user', handler: lookup },
 
+  { method: 'POST', path: '/ops/import', guard: 'user', handler: importFile },
   { method: 'POST', path: '/ops/unassign', guard: 'user', handler: opUnassign },
   { method: 'POST', path: '/ops/clearstock', guard: 'user', handler: opClearStock },
   { method: 'POST', path: '/ops/delete-drinks', guard: 'user', handler: opDeleteDrinks },
