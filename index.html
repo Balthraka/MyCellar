@@ -4,10 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>My Cellar</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍾</text></svg>" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <meta name="theme-color" content="#0C0806">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="manifest" href="icons/manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MyCellar">
+  <meta property="og:description" content="Your wine and whisky, bottle by bottle">
+  <meta property="og:url" content="https://balthraka.github.io/MyCellar/">
+  <meta property="og:image" content="https://balthraka.github.io/MyCellar/icons/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
@@ -971,11 +980,16 @@
       </div>);
     }
 
+    // The app's logo, the same picture as the home-screen and tab icon.
+    function Logo({ size }) {
+      return <img src="icons/icon-192.png" width={size} height={size} alt="" style={{display:'block',flexShrink:0,borderRadius:Math.round(size*.22)}}/>;
+    }
+
     // ─── Bottom Nav ────────────────────────────────────────────────────────
     function BottomNav({ view, onNav, onAdd }) {
       // Using actual emoji characters — no escape sequences that might fail
       const tabs = [
-        { id:'cellar',   label:'Cellar',   icon:'🍾' },
+        { id:'cellar',   label:'Cellar',   icon:<Logo size={24}/> },
         { id:'map',      label:'Map',       icon:'📍' },
         { id:'tastings', label:'All drinks', icon:'📓' },
         { id:'add',      label:'Add',       icon:'+' },
@@ -985,7 +999,7 @@
           const active = view===tab.id || (tab.id==='map' && view==='locations');
           return (<div key={tab.id} {...press(tab.id==='add' ? onAdd : ()=>onNav(tab.id))} aria-current={active?'page':undefined}
             style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:'3px',padding:'10px 0 8px',cursor:'pointer',color:active?'#C8922A':'#A3886E'}}>
-            <span style={{fontSize:'22px',lineHeight:1}}>{tab.icon}</span>
+            <span style={{fontSize:'22px',lineHeight:1,height:'24px',display:'flex',alignItems:'center'}}>{tab.icon}</span>
             <span style={{fontSize:'12px',fontWeight:active?'600':'400'}}>{tab.label}</span>
           </div>);
         })}
@@ -999,7 +1013,7 @@
       const wkCount   = inCellar.filter(d=>d.type==='whisky').length;
       const tv = drinks.reduce((s,d) => s + inStockEntries(d).reduce((ss,e)=>ss+(d.price||0)*e.quantity,0), 0);
       const NAV = [
-        { id:'cellar',   label:'Cellar',     icon:'🍾' },
+        { id:'cellar',   label:'Cellar',     icon:<Logo size={20}/> },
         { id:'map',      label:'Map',        icon:'📍' },
         { id:'tastings', label:'All drinks',  icon:'📓' },
       ];
@@ -1012,7 +1026,7 @@
           {NAV.map(item => {
             const active = view===item.id || (item.id==='map' && view==='locations') || (item.id==='settings' && (view==='settings' || view==='import'));
             return (<div key={item.id} {...press(()=>onNav(item.id))} aria-current={active?'page':undefined} style={{display:'flex',alignItems:'center',gap:'10px',padding:'10px 12px',borderRadius:'7px',marginBottom:'2px',cursor:'pointer',background:active?'#1C1208':'transparent',color:active?'#C8922A':'#9A7D65',fontSize:'13px',fontWeight:active?'600':'400'}}>
-              <span style={{fontSize:'16px'}}>{item.icon}</span>{item.label}
+              <span style={{fontSize:'16px',width:'20px',display:'flex',justifyContent:'center',flexShrink:0}}>{item.icon}</span>{item.label}
             </div>);
           })}
           <div style={{height:'1px',background:'#160E08',margin:'8px 0'}}/>
@@ -2996,7 +3010,7 @@
       return (
         <div style={{display:'flex',height:'100%',alignItems:'center',justifyContent:'center',background:'#0C0806',padding:'24px'}}>
           <div style={{maxWidth:'340px',width:'100%',textAlign:'center'}}>
-            <div style={{fontSize:'44px',marginBottom:'8px'}}>🍾</div>
+            <div style={{display:'flex',justifyContent:'center',marginBottom:'16px'}}><Logo size={72}/></div>
             <h1 style={{fontFamily:"'Playfair Display', serif",fontSize:'30px',fontWeight:'700',color:'#F0E6D3'}}>My Cellar</h1>
             <p style={{color:'#A3886E',fontSize:'13px',margin:'8px 0 28px',lineHeight:'1.6'}}>Sign in to open your cellar.</p>
             {busy && <div style={{color:'#C8922A',fontSize:'13px',marginBottom:'16px'}}>Signing you in…</div>}

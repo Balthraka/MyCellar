@@ -47,33 +47,53 @@ test('every outside script is pinned to an exact version with an integrity hash'
   assert.equal(pinned, 3, 'React, ReactDOM and Babel');
   assert.ok(!/unpkg\.com|@18\/|@7\/|@latest/.test(page), 'no unpinned CDN address anywhere');
   // the hosts document must name every host the page contacts
-  const hosts = new Set([...page.matchAll(/https:\/\/([a-z0-9.-]+)\//gi)].map(m => m[1]).filter(h => !/^(www\.w3\.org|localhost)/.test(h)));
+  // (og:url and og:image only tell chat apps the page's own address: the page loads nothing from them)
+  const contacted = page.replace(/<meta property="og:(?:url|image)" content="[^"]*">/g, '');
+  const hosts = new Set([...contacted.matchAll(/https:\/\/([a-z0-9.-]+)\//gi)].map(m => m[1]).filter(h => !/^(www\.w3\.org|localhost)/.test(h)));
   const doc = readFileSync(new URL('../docs/PRIVACY-HOSTS.md', import.meta.url), 'utf8');
   for (const h of hosts) assert.ok(doc.includes(h), `docs/PRIVACY-HOSTS.md does not mention ${h}`);
 });
 
-// Home-screen icon (page-only): three lines in the <head>, files next to the page, manifest paths relative and it opens as a normal browser tab.
-test('home-screen icon: the three head lines exist and the manifest is relative and opens in a browser tab', () => {
-  const page = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
-  const head = page.slice(page.indexOf('<head>'), page.indexOf('</head>'));
-  assert.match(head, /<meta name="theme-color" content="#[0-9A-Fa-f]{6}">/);
-  assert.match(head, /<link rel="apple-touch-icon" href="icons\/icon-180\.png">/);
-  assert.match(head, /<link rel="manifest" href="icons\/manifest\.webmanifest">/);
-  const m = JSON.parse(readFileSync(new URL('../web/icons/manifest.webmanifest', import.meta.url), 'utf8'));
-  assert.equal(m.start_url, '../');
-  assert.equal(m.scope, '../');
-  assert.equal(m.display, 'browser');
-  assert.equal(m.name, 'MyCellar');
-  for (const i of m.icons) {
-    assert.ok(!/^(\/|[a-z]+:)/i.test(i.src), 'icon path must be relative: ' + i.src);
-    assert.match(i.purpose, /maskable/);
-    const png = readFileSync(new URL('../web/icons/' + i.src, import.meta.url));
-    assert.equal(png.readUInt32BE(16), parseInt(i.sizes, 10));   // width in the PNG header
-    assert.equal(png.readUInt32BE(20), parseInt(i.sizes, 10));
+// The logo: one picture on the home screen, the browser tab, the share card and inside the app. Files next to the page, drawn by scripts/make-icons.py.
+const ICONS = new URL('../web/icons/', import.meta.url);
+const iconPage = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+const iconHead = iconPage.slice(iconPage.indexOf('<head>'), iconPage.indexOf('</head>'));
+
+test('logo: head lines for the tab, the home screen and the share card', () => {
+  for (const line of ['<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">', '<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">',
+    '<link rel="apple-touch-icon" href="icons/icon-180.png">', '<link rel="manifest" href="icons/manifest.webmanifest">', '<meta name="theme-color" content="#0C0806">',
+    '<meta property="og:type" content="website">', '<meta property="og:title" content="MyCellar">', '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
+    '<meta name="twitter:card" content="summary_large_image">']) assert.equal(iconHead.split(line).length, 2, line);
+  assert.match(iconHead, /<meta property="og:description" content="[^"]{10,}">/);
+  // full addresses, both on the same site
+  const url = iconHead.match(/<meta property="og:url" content="(https:\/\/[A-Za-z0-9-]+\.github\.io\/MyCellar\/)">/), image = iconHead.match(/<meta property="og:image" content="([^"]+)">/);
+  assert.ok(url && image); assert.equal(image[1], url[1] + 'icons/og-image.png');
+  assert.equal((iconHead.match(/rel="icon"/g) || []).length, 2);
+});
+
+test('logo: the manifest is relative and opens in a browser tab', () => {
+  const m = JSON.parse(readFileSync(new URL('manifest.webmanifest', ICONS), 'utf8'));
+  assert.deepEqual([m.name, m.start_url, m.scope, m.display], ['MyCellar', '../', '../', 'browser']);
+  assert.deepEqual(m.icons.map(i => [i.src, i.sizes]), [['icon-192.png', '192x192'], ['icon-512.png', '512x512']]);
+  for (const i of m.icons) assert.match(i.purpose, /maskable/);
+});
+
+test('logo: every file the page and the manifest point to exists, has the right size and holds picture data only', () => {
+  const sizes = { 'icon-32.png': [32, 32], 'icon-180.png': [180, 180], 'icon-192.png': [192, 192], 'icon-512.png': [512, 512], 'og-image.png': [1200, 630] };
+  const named = new Set([...iconPage.matchAll(/icons\/([a-z0-9-]+\.(?:png|webmanifest))/g)].map(x => x[1]));
+  for (const i of JSON.parse(readFileSync(new URL('manifest.webmanifest', ICONS), 'utf8')).icons) named.add(i.src);
+  assert.deepEqual([...named].sort(), [...Object.keys(sizes), 'manifest.webmanifest'].sort());
+  for (const [file, size] of Object.entries(sizes)) {
+    const png = readFileSync(new URL(file, ICONS)), chunks = [];
+    assert.equal(png.toString('latin1', 1, 4), 'PNG');
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], size, file);
+    for (let p = 8; p < png.length; p += 12 + png.readUInt32BE(p)) chunks.push(png.toString('latin1', p + 4, p + 8));
+    assert.ok(chunks.every(c => ['IHDR', 'IDAT', 'IEND'].includes(c)), `${file} has extra chunks: ${chunks}`);
   }
-  for (const n of [180, 192, 512]) {
-    const png = readFileSync(new URL(`../web/icons/icon-${n}.png`, import.meta.url));
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [n, n]);
-    assert.ok(!/tEXt|iTXt|zTXt|eXIf/.test(png.toString('latin1')), 'no text or EXIF metadata in the PNG');
-  }
+});
+
+test('logo: the same picture inside the app, no bottle emoji left', () => {
+  assert.ok(!iconPage.includes('\u{1F37E}'));
+  assert.ok(iconPage.includes('<img src="icons/icon-192.png"'));
+  assert.equal((iconPage.match(/<Logo size=\{\d+\}\/>/g) || []).length, 3);   // phone tab bar, computer menu, sign-in screen
 });

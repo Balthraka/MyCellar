@@ -8,7 +8,7 @@ The scripts are served from the local copies with the page's integrity hashes st
 match the npm packages. Google sign-in and Workers AI are not available here: a session is planted, and /lookup is faked in the browser.
 Exit code 1 if any check fails."""
 from collections import Counter
-import argparse, http.server, json, os, subprocess, sys, threading, time, urllib.request
+import argparse, http.server, json, os, re, subprocess, sys, threading, time, urllib.request
 from playwright.sync_api import sync_playwright
 
 ap = argparse.ArgumentParser()
@@ -25,6 +25,9 @@ html = open(A.page, encoding='utf-8').read().replace('https://mycellar-api.YOUR-
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        icon = re.fullmatch(r'/(icons/[a-z0-9-]+\.(?:png|webmanifest))', self.path)   # the logo files next to the page
+        if icon:
+            self.send_response(200); self.send_header('Content-Type', 'image/png' if icon[1].endswith('png') else 'application/manifest+json'); self.end_headers(); self.wfile.write(open(os.path.join(ROOT, 'web', icon[1]), 'rb').read()); return
         body = html.replace("const GOOGLE_CLIENT_ID = '';", "const GOOGLE_CLIENT_ID = 'test-client.apps.googleusercontent.com';") if 'gid=1' in self.path else html
         self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(body.encode())
     def log_message(self, *a): pass
@@ -598,6 +601,11 @@ try:
                 ctx.close()
             home(); ctx, pg = fresh(b, width=390); openimport(pg); give(pg, DAD); pick(pg, "Someone else's"); pick(pg, 'Yes, their bottles'); pick(pg, 'Copy their locations'); pick(pg, 'No, they are extra'); savecopy(pg); put('late', 'Dads Own', [e('a', 1, sub='B')]); confirm(pg, 'Add 1 drink'); t = text(pg)
             check('import: something changed on another device meanwhile: nothing is saved and the summary is made again', 'Your cellar changed since the summary' in t and len(named('Dads Own')) == 1 and sum(x['quantity'] for x in named('Grange')[0]['stock']) == 1 and 'You both have 2 of these drinks' in t, t[-600:]); ctx.close()
+
+            # -- the logo inside the app: loaded, sharp and the right size --
+            for width, signed_in, want in ((390, True, 24), (1200, True, 20), (390, False, 72), (1200, False, 72)):
+                ctx, pg = fresh(b, width=width, session=signed_in, url='/' if signed_in else '/?gid=1'); r = pg.evaluate("()=>[...document.querySelectorAll('img[src=\"icons/icon-192.png\"]')].filter(i=>i.offsetParent).map(i=>[i.naturalWidth,i.getBoundingClientRect().width,i.getBoundingClientRect().height])")
+                check(f'the logo shows in the app ({width}px, {"signed in" if signed_in else "sign-in screen"})', r == [[192, want, want]], str(r)); ctx.close()
 
             # -- keyboard only, on a computer --
             home()

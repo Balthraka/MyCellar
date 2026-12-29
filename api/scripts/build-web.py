@@ -3,7 +3,7 @@
 storage layer for the API, and adding login + account. Usage: build-web.py <original index.html> <out>"""
 import sys, re, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import lookup_patch, pin_patch, saves_patch, audit_patch, lookup_skip_patch, icons_patch, danger_patch, states_patch, audit2_patch, audit3_patch, import_patch
+import lookup_patch, pin_patch, saves_patch, audit_patch, lookup_skip_patch, icons_patch, danger_patch, states_patch, audit2_patch, audit3_patch, import_patch, logo_patch
 src = open(sys.argv[1], encoding='utf-8').read()
 
 def cut(s, start, end, new):
@@ -402,6 +402,7 @@ src = states_patch.apply(src)   # 15. All drinks tab, finished bottles, safe Del
 src = audit2_patch.apply(src)   # 16. fixes from the code and UX audits of 29 Dec 2026
 src = audit3_patch.apply(src)   # 17. second round of audits: positions, messages, Locations, drinks you already have
 src = import_patch.apply(src)   # 18. import from a file
+src = logo_patch.apply(src)   # 19. one logo everywhere (files are in web/icons/)
 
 open(sys.argv[2], 'w', encoding='utf-8').write(src)
 for bad in ('supabase', 'Supabase', 'SUPABASE', 'STORAGE_MODE', 'localStore', 'locStore', 'scaleStore'):
