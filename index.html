@@ -966,9 +966,12 @@
     // ─── Mobile Header ─────────────────────────────────────────────────────
     function MobileHeader({ drinkCount, totalBottles, onNav }) {
       return (<div className="mob-header" style={{padding:'14px 20px 12px',background:'#090503',borderBottom:'1px solid #1A1008',justifyContent:'space-between',alignItems:'center',flexShrink:0}}>
-        <div>
-          <div style={{fontFamily:"'Playfair Display', serif",fontSize:'22px',fontWeight:'700',color:'#C8922A',lineHeight:1}}>My Cellar</div>
-          <div style={{fontSize:'12px',color:'#A3886E',marginTop:'3px',letterSpacing:'.1em',textTransform:'uppercase'}}>{drinkCount} {drinkCount===1?'drink':'drinks'} in cellar</div>
+        <div {...press(()=>onNav('cellar'))} style={{display:'flex',alignItems:'center',gap:'11px',cursor:'pointer',minWidth:0}}>
+          <Logo size={40}/>
+          <div style={{minWidth:0}}>
+            <div style={{fontFamily:"'Playfair Display', serif",fontSize:'22px',fontWeight:'700',color:'#C8922A',lineHeight:1,whiteSpace:'nowrap'}}>My Cellar</div>
+            <div style={{fontSize:'12px',color:'#A3886E',marginTop:'3px',letterSpacing:'.08em',textTransform:'uppercase'}}>{drinkCount} {drinkCount===1?'drink':'drinks'} in cellar</div>
+          </div>
         </div>
         <div style={{display:'flex',alignItems:'center',gap:'14px'}}>
           {totalBottles > 0 && (<div style={{textAlign:'right'}}>
@@ -1019,7 +1022,9 @@
       ];
       return (<aside className="app-sidebar" style={{width:'205px',flexShrink:0,background:'#090503',borderRight:'1px solid #1A1008',flexDirection:'column'}}>
         <div style={{padding:'22px 20px 16px',borderBottom:'1px solid #160E08'}}>
-          <div style={{fontFamily:"'Playfair Display', serif",fontSize:'20px',fontWeight:'700',color:'#C8922A'}}>My Cellar</div>
+          <div {...press(()=>onNav('cellar'))} style={{display:'flex',alignItems:'center',gap:'10px',cursor:'pointer',marginBottom:'9px'}}>
+            <Logo size={34}/><div style={{fontFamily:"'Playfair Display', serif",fontSize:'20px',fontWeight:'700',color:'#C8922A'}}>My Cellar</div>
+          </div>
           <div style={{fontSize:'12px',color:'#A3886E',marginTop:'3px',letterSpacing:'.06em',textTransform:'uppercase'}}>{inCellar.length} {inCellar.length===1?'drink':'drinks'}, {bottlesText(countOf(inCellar.flatMap(inStockEntries)))}</div>
         </div>
         <nav style={{padding:'11px 8px',flex:1}}>

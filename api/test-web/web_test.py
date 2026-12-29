@@ -603,9 +603,11 @@ try:
             check('import: something changed on another device meanwhile: nothing is saved and the summary is made again', 'Your cellar changed since the summary' in t and len(named('Dads Own')) == 1 and sum(x['quantity'] for x in named('Grange')[0]['stock']) == 1 and 'You both have 2 of these drinks' in t, t[-600:]); ctx.close()
 
             # -- the logo inside the app: loaded, sharp and the right size --
-            for width, signed_in, want in ((390, True, 24), (1200, True, 20), (390, False, 72), (1200, False, 72)):
+            for width, signed_in, want in ((390, True, [40, 24]), (1200, True, [34, 20]), (390, False, [72]), (1200, False, [72])):
                 ctx, pg = fresh(b, width=width, session=signed_in, url='/' if signed_in else '/?gid=1'); r = pg.evaluate("()=>[...document.querySelectorAll('img[src=\"icons/icon-192.png\"]')].filter(i=>i.offsetParent).map(i=>[i.naturalWidth,i.getBoundingClientRect().width,i.getBoundingClientRect().height])")
-                check(f'the logo shows in the app ({width}px, {"signed in" if signed_in else "sign-in screen"})', r == [[192, want, want]], str(r)); ctx.close()
+                check(f'the logo shows in the app ({width}px, {"signed in" if signed_in else "sign-in screen"})', r == [[192, w_, w_] for w_ in want], str(r))
+                if signed_in: nav(pg, 'Map'); there = 'MOVE' in text(pg).upper() or 'LOCATIONS' in text(pg).upper(); pg.locator('[role="button"]:visible').filter(has_text='My Cellar').first.click(); pg.wait_for_timeout(300); check(f'tapping the logo goes to Cellar ({width}px)', there and pg.locator('input[placeholder^="Search"]:visible').count() == 1)
+                ctx.close()
 
             # -- keyboard only, on a computer --
             home()

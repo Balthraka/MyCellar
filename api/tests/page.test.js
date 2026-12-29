@@ -95,5 +95,5 @@ test('logo: every file the page and the manifest point to exists, has the right 
 test('logo: the same picture inside the app, no bottle emoji left', () => {
   assert.ok(!iconPage.includes('\u{1F37E}'));
   assert.ok(iconPage.includes('<img src="icons/icon-192.png"'));
-  assert.equal((iconPage.match(/<Logo size=\{\d+\}\/>/g) || []).length, 3);   // phone tab bar, computer menu, sign-in screen
+  assert.equal((iconPage.match(/<Logo size=\{\d+\}\/>/g) || []).length, 5);   // top left and tab bar on a phone, top left and menu on a computer, sign-in screen
 });

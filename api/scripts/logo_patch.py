@@ -34,5 +34,23 @@ def apply(src):
     src = rep(src, "<span style={{fontSize:'22px',lineHeight:1}}>{tab.icon}</span>", "<span style={{fontSize:'22px',lineHeight:1,height:'24px',display:'flex',alignItems:'center'}}>{tab.icon}</span>")
     src = rep(src, "<span style={{fontSize:'16px'}}>{item.icon}</span>", "<span style={{fontSize:'16px',width:'20px',display:'flex',justifyContent:'center',flexShrink:0}}>{item.icon}</span>")
     src = rep(src, "<div style={{fontSize:'44px',marginBottom:'8px'}}>🍾</div>", "<div style={{display:'flex',justifyContent:'center',marginBottom:'16px'}}><Logo size={72}/></div>")
+    # top left, next to the name, on phone and computer; a tap goes to Cellar
+    src = rep(src, """        <div>
+          <div style={{fontFamily:"'Playfair Display', serif",fontSize:'22px',fontWeight:'700',color:'#C8922A',lineHeight:1}}>My Cellar</div>
+          <div style={{fontSize:'12px',color:'#A3886E',marginTop:'3px',letterSpacing:'.1em',textTransform:'uppercase'}}>{drinkCount} {drinkCount===1?'drink':'drinks'} in cellar</div>
+        </div>
+""", """        <div {...press(()=>onNav('cellar'))} style={{display:'flex',alignItems:'center',gap:'11px',cursor:'pointer',minWidth:0}}>
+          <Logo size={40}/>
+          <div style={{minWidth:0}}>
+            <div style={{fontFamily:"'Playfair Display', serif",fontSize:'22px',fontWeight:'700',color:'#C8922A',lineHeight:1,whiteSpace:'nowrap'}}>My Cellar</div>
+            <div style={{fontSize:'12px',color:'#A3886E',marginTop:'3px',letterSpacing:'.08em',textTransform:'uppercase'}}>{drinkCount} {drinkCount===1?'drink':'drinks'} in cellar</div>
+          </div>
+        </div>
+""")
+    src = rep(src, """          <div style={{fontFamily:"'Playfair Display', serif",fontSize:'20px',fontWeight:'700',color:'#C8922A'}}>My Cellar</div>
+""", """          <div {...press(()=>onNav('cellar'))} style={{display:'flex',alignItems:'center',gap:'10px',cursor:'pointer',marginBottom:'9px'}}>
+            <Logo size={34}/><div style={{fontFamily:"'Playfair Display', serif",fontSize:'20px',fontWeight:'700',color:'#C8922A'}}>My Cellar</div>
+          </div>
+""")
     assert '🍾' not in src
     return src
